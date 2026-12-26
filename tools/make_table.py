@@ -6,9 +6,11 @@ For each group of five tiles, a 0-1 BFS over abstract states
 moves of group tiles that bring them home; sliding a non-group tile
 moves only the blank and costs 0.  The stored entry is
 (pdb_value - manhattan_of_group) // 2 capped at 2, in lexicographic
-rank order of the six positions, packed two bits per entry.  The six
-group tables (partitions A then C, as in main.py) are concatenated,
-LZMA-compressed and base64-encoded as a single line of text.
+rank order of the six positions, packed two bits per entry.  The eight
+group tables (as listed in GROUPS below; main.py reads them through
+board symmetries to obtain twelve partition bounds) are concatenated,
+LZMA-compressed (preset 9 extreme, for size; decode time is unchanged)
+and base64-encoded as a single line of text.
 """
 import base64
 import itertools
@@ -27,7 +29,8 @@ for i in range(16):
 MD = [[abs(p // 4 - (t - 1) // 4) + abs(p % 4 - (t - 1) % 4)
        for p in range(16)] for t in range(16)]
 GROUPS = [(1, 2, 3, 4, 8), (5, 6, 7, 11, 12), (9, 10, 13, 14, 15),
-          (1, 2, 5, 6, 10), (3, 4, 7, 8, 12), (9, 11, 13, 14, 15)]
+          (1, 2, 5, 6, 10), (3, 4, 7, 8, 12), (9, 11, 13, 14, 15),
+          (11, 12, 13, 14, 15), (10, 11, 13, 14, 15)]
 
 
 def pdb(group):
@@ -71,7 +74,8 @@ def main():
             packed.append((entries[i] << 6) | (entries[i + 1] << 4)
                           | (entries[i + 2] << 2) | entries[i + 3])
         print(group, "done")
-    encoded = base64.b64encode(lzma.compress(bytes(packed), preset=6))
+    encoded = base64.b64encode(
+        lzma.compress(bytes(packed), preset=9 | lzma.PRESET_EXTREME))
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "..", "table.txt")
     with open(out, "wb") as fh:

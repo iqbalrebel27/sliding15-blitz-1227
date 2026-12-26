@@ -1,4 +1,4 @@
-# Sliding 15-Puzzle Blitz: Four Readings
+# Sliding 15-Puzzle Blitz: Twelve Readings
 
 Exact solver for the 4x4 sliding 15-puzzle: given 1-14 boards back to
 back in `/input/<id>.in`, it writes the minimum number of single-tile
@@ -10,15 +10,16 @@ slides for each board, one per line, to `/output/<id>.out`.
 
 ## Method
 
-Bucket A* guided by additive (disjoint) pattern databases. The 15 tiles
-are split two ways into three groups of five; each partition is also read
-through the board transpose, giving four admissible bounds whose maximum
-guides the search, so every answer is a proven minimum. `table.txt`
-holds the six group tables (delta over Manhattan, two bits per abstract
-state, LZMA + base64 text on one long line); `tools/make_table.py`
-regenerates it from scratch by 0-1 BFS. Heuristic evaluation is lazy: a child is scored by
-its parent's maximal reading first and fully evaluated only at the front
-of the queue.
+Bucket A* guided by additive (disjoint) pattern databases. Eight stored
+five-tile group tables are read through board symmetries to give twelve
+partitions of the 15 tiles into three groups of five, hence twelve
+admissible bounds whose maximum guides the search, so every answer is a
+proven minimum. `table.txt` holds the eight group tables (delta over
+Manhattan, two bits per abstract state, LZMA + base64 text on one long
+line); `tools/make_table.py` regenerates it from scratch by 0-1 BFS.
+Heuristic evaluation is lazy: a child is scored by its parent's maximal
+reading first and fully evaluated only at the front of the queue, and
+group entries are memoised across boards.
 
 ## Run it
 
