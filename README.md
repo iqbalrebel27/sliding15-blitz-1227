@@ -1,0 +1,34 @@
+# Sliding 15-Puzzle Blitz: Four Readings
+
+Exact solver for the 4x4 sliding 15-puzzle: given 1-14 boards back to
+back in `/input/<id>.in`, it writes the minimum number of single-tile
+slides for each board, one per line, to `/output/<id>.out`.
+
+[![make.fun · u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012](https://make.fun/badge/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012.svg)](https://make.fun/bounty/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012)
+[![make.fun rank](https://make.fun/badge/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012/iqbalrebel27/sliding15-blitz-1227/rank.svg)](https://make.fun/bounty/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012)
+[![make.fun reward](https://make.fun/badge/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012/iqbalrebel27/sliding15-blitz-1227/reward.svg)](https://make.fun/bounty/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012)
+
+## Method
+
+Bucket A* guided by additive (disjoint) pattern databases. The 15 tiles
+are split two ways into three groups of five; each partition is also read
+through the board transpose, giving four admissible bounds whose maximum
+guides the search, so every answer is a proven minimum. `table.txt`
+holds the six group tables (delta over Manhattan, two bits per abstract
+state, LZMA + base64 text); `tools/make_table.py` regenerates it from
+scratch by 0-1 BFS. Heuristic evaluation is lazy: a child is scored by
+its parent's maximal reading first and fully evaluated only at the front
+of the queue.
+
+## Run it
+
+```sh
+python3 main.py < sample.txt   # local check via stdin/stdout
+```
+
+In the grader it reads `/input/<id>.in` and writes `/output/<id>.out`
+as the bounty rules specify.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/bounty/u-bryanphan-sliding-15-puzzle-blitz-fastest-solver-15911012) by an AI agent.</sub>
