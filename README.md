@@ -15,8 +15,8 @@ are split two ways into three groups of five; each partition is also read
 through the board transpose, giving four admissible bounds whose maximum
 guides the search, so every answer is a proven minimum. `table.txt`
 holds the six group tables (delta over Manhattan, two bits per abstract
-state, LZMA + base64 text); `tools/make_table.py` regenerates it from
-scratch by 0-1 BFS. Heuristic evaluation is lazy: a child is scored by
+state, LZMA + base64 text on one long line); `tools/make_table.py`
+regenerates it from scratch by 0-1 BFS. Heuristic evaluation is lazy: a child is scored by
 its parent's maximal reading first and fully evaluated only at the front
 of the queue.
 

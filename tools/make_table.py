@@ -8,7 +8,7 @@ moves only the blank and costs 0.  The stored entry is
 (pdb_value - manhattan_of_group) // 2 capped at 2, in lexicographic
 rank order of the six positions, packed two bits per entry.  The six
 group tables (partitions A then C, as in main.py) are concatenated,
-LZMA-compressed and base64-encoded.
+LZMA-compressed and base64-encoded as a single line of text.
 """
 import base64
 import itertools
@@ -75,8 +75,7 @@ def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "..", "table.txt")
     with open(out, "wb") as fh:
-        for i in range(0, len(encoded), 100):
-            fh.write(encoded[i:i + 100] + b"\n")
+        fh.write(encoded + b"\n")  # one long line, as shipped
     print("wrote", out, len(encoded), "base64 chars")
 
 

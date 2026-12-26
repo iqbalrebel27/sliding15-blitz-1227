@@ -10,11 +10,16 @@ tile, so it is counted exactly once in a partition and the sum never
 overshoots the true optimum; the maximum of the four readings is likewise
 admissible (and consistent), so A* returns a proven minimum.
 
-table.txt holds the six group tables (the transpose readings reuse them).
-A table entry is (pdb_value - manhattan_of_group) // 2, capped at 2, for
+table.txt holds the six group tables (the transpose readings reuse them)
+as ONE long line of text.  A table entry is
+(pdb_value - manhattan_of_group) // 2, capped at 2, for
 the abstract state (positions of the five group tiles, then the blank),
 in lexicographic rank order, packed two bits per entry, the six tables
-concatenated, LZMA-compressed and base64-encoded as text.  Hence for a
+concatenated, LZMA-compressed and base64-encoded as text.  LZMA is kept
+deliberately: measured on this data, zlib level 9 + base64 is ~1.31 MB
+(over the 1 MiB repo limit) and base85 decoding is slower than the LZMA
+decompression it would shorten, so LZMA + base64 is the fastest encoding
+that fits.  Hence for a
 reading: bound = manhattan_total + 2 * sum of its three table entries.
 Only the group containing the moved tile changes entry when a tile slides
 (the other groups see a zero-cost blank move, which cannot change their
@@ -81,7 +86,11 @@ def load_tables():
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "table.txt")
         with open(path, "rb") as fh:
-            raw = lzma.decompress(base64.b64decode(fh.read()))
+            # table.txt is a single base64 line; strip() only removes the
+            # trailing newline, the decoded bytes are unchanged.
+            raw = lzma.decompress(base64.b64decode(fh.read().strip()))
+        if len(raw) != 6 * TABLE_SIZE:
+            raise ValueError("table.txt decoded to the wrong length")
         _tables = tuple(
             raw[i * TABLE_SIZE:(i + 1) * TABLE_SIZE] for i in range(6)
         )
