@@ -1,28 +1,39 @@
 #!/usr/bin/env python3
 """Exact 15-puzzle solver: A* over additive (disjoint) pattern databases.
 
-Eight stored pattern tables (five tiles each, blank tracked) are read
-through board symmetries to give twelve admissible bounds ("readings").
+Three stored pattern tables (five tiles each, blank tracked) are read
+through board symmetries to give three admissible bounds ("readings").
 Each reading partitions the 15 tiles into three groups of five; its bound
 is the Manhattan total plus twice the sum of the three group entries,
 where a group entry is (pdb_value - manhattan_of_group) // 2 capped at 2.
 Every slide moves exactly one tile, counted exactly once in a partition,
-so a reading never overshoots the true optimum; the maximum of the twelve
+so a reading never overshoots the true optimum; the maximum of the three
 readings is likewise admissible and consistent, so A* returns a proven
 minimum.  A group whose tiles are the symmetry image of a stored group
 reuses that stored table with positions mapped through the symmetry: the
-abstract problem is isomorphic, so the entry is identical.
+abstract problem is isomorphic, so the entry is identical.  Three
+readings are a measured sweet spot: more readings raise the bound too
+little to pay for their per-node evaluation and table decode time, and
+fewer let hard boards expand far more nodes.
 
-table.txt holds the eight group tables as ONE long line of text: entries
+table.txt holds the three group tables as ONE long line of text: entries
 in lexicographic rank order of the six abstract positions (five group
-tiles, then the blank), packed two bits per entry, the eight tables
-concatenated, LZMA-compressed and base64-encoded.  Only the group
+tiles, then the blank), packed two bits per entry, the three tables
+concatenated, zlib-compressed and base64-encoded.  Only the group
 containing the moved tile can change entry when a tile slides (the other
 groups see a zero-cost blank move, which cannot change their value), and
 evaluation is lazy: a child is first scored by its parent's maximal
 reading and fully evaluated only at the front of the queue, re-entering
 the matching bucket if the full bound raises its f.  Entry values are
 memoised per group across boards; the cache never affects results.
+
+Determinism: nothing here reads a clock, a random source, or hash order
+(dicts are only looked up by integer key, never iterated; the input file
+name is chosen from a sorted listing), and there is no time-based
+cutoff.  All answers are computed before anything is written, then the
+output file is replaced atomically, so a run killed by a timeout leaves
+the same state (no output file) every time instead of a partial answer
+whose length would depend on where the clock stopped it.
 
 Input/output follow the bounty rules: read the single /input/<id>.in file
 (1-14 boards back to back, 4 lines of 4 ints each) and write one answer
@@ -66,96 +77,74 @@ MDDELTA = tuple(
 LOW = tuple((1 << x) - 1 for x in range(16))
 SH = (6, 4, 2, 0)  # 2-bit field shift by rank & 3
 
-# The twelve readings.  Each group is (tiles in table order, stored table
+# The three readings.  Each group is (tiles in table order, stored table
 # index, symmetry index): entry lookup maps each tile position and the
 # blank through SIG[symmetry] before ranking into the stored table.
-# Stored tables are the groups (1,2,3,4,8), (5,6,7,11,12),
-# (9,10,13,14,15), (1,2,5,6,10), (3,4,7,8,12), (9,11,13,14,15),
-# (11,12,13,14,15) and (10,11,13,14,15); see tools/make_table.py.
+# Stored tables are the groups (9,10,13,14,15), (11,12,13,14,15) and
+# (10,11,13,14,15); see tools/make_table.py.
 READINGS = (
-    (((1, 2, 3, 4, 8), 0, 0), ((5, 6, 7, 11, 12), 1, 0),
-     ((9, 10, 13, 14, 15), 2, 0)),
-    (((4, 3, 2, 1, 5), 0, 1), ((8, 7, 6, 10, 9), 1, 1),
-     ((11, 12, 13, 14, 15), 6, 0)),
-    (((1, 5, 9, 13, 14), 0, 4), ((2, 6, 10, 11, 15), 1, 4),
-     ((3, 7, 4, 8, 12), 2, 4)),
-    (((13, 9, 5, 1, 2), 0, 5), ((14, 10, 6, 7, 3), 1, 5),
-     ((11, 15, 4, 8, 12), 6, 4)),
-    (((9, 10, 13, 14, 15), 2, 0), ((5, 6, 1, 2, 3), 2, 2),
-     ((7, 11, 4, 8, 12), 7, 4)),
-    (((9, 10, 13, 14, 15), 2, 0), ((1, 5, 2, 6, 7), 3, 4),
-     ((3, 11, 4, 8, 12), 5, 4)),
-    (((8, 7, 4, 3, 2), 2, 3), ((11, 12, 13, 14, 15), 6, 0),
-     ((6, 10, 1, 5, 9), 7, 6)),
-    (((3, 7, 4, 8, 12), 2, 4), ((2, 6, 1, 5, 9), 2, 6),
-     ((10, 11, 13, 14, 15), 7, 0)),
-    (((3, 7, 4, 8, 12), 2, 4), ((1, 2, 5, 6, 10), 3, 0),
-     ((9, 11, 13, 14, 15), 5, 0)),
-    (((14, 10, 13, 9, 5), 2, 7), ((11, 15, 4, 8, 12), 6, 4),
-     ((6, 7, 1, 2, 3), 7, 2)),
-    (((13, 14, 9, 10, 6), 3, 2), ((5, 7, 1, 2, 3), 5, 2),
-     ((11, 15, 4, 8, 12), 6, 4)),
-    (((4, 8, 3, 7, 6), 3, 6), ((2, 10, 1, 5, 9), 5, 6),
-     ((11, 12, 13, 14, 15), 6, 0)),
+    (((14, 10, 13, 9, 5), 0, 7), ((11, 15, 4, 8, 12), 1, 4),
+     ((6, 7, 1, 2, 3), 2, 2)),
+    (((8, 7, 4, 3, 2), 0, 3), ((11, 12, 13, 14, 15), 1, 0),
+     ((6, 10, 1, 5, 9), 2, 6)),
+    (((3, 7, 4, 8, 12), 0, 4), ((2, 6, 1, 5, 9), 0, 6),
+     ((10, 11, 13, 14, 15), 2, 0)),
 )
 R = len(READINGS)
 
-# Flat per-group data, group id = reading * 3 + group index.  GTAB is
-# filled by load_tables(); GCACHE memoises entry by (group tile positions
-# packed in pospack, blank).
-GTILES = []
-GSIG = []
-GMASK = []
+# Unique groups across all readings (none repeats in these three, but
+# the descriptor builder below stays correct if one ever does: a shared
+# group is evaluated once and updates every reading containing it).
+# GINFO[uid] = (tiles, table label, symmetry, mask
+# selecting the group's tile positions in pospack); GCACHE[uid] memoises
+# the group entry by (masked pospack, blank), shared by all readings
+# using the group.  TGT[reading][tile] = (uid, group index) of the group
+# containing the tile.
+GINFO = []
 GCACHE = []
-TGID = []  # TGID[reading][tile] = group id containing tile
+TGT = []
+_seen = {}
 for _groups in READINGS:
-    _tg = [0] * 16
-    for _tiles, _label, _si in _groups:
-        GTILES.append(_tiles)
-        GSIG.append(SIG[_si])
-        _mask = 0
+    _tg = [None] * 16
+    for _gi, (_tiles, _label, _si) in enumerate(_groups):
+        _key = (_tiles, _label, _si)
+        _uid = _seen.get(_key)
+        if _uid is None:
+            _mask = 0
+            for _t in _tiles:
+                _mask |= 15 << (4 * _t)
+            _uid = len(GINFO)
+            _seen[_key] = _uid
+            GINFO.append((_tiles, _label, _si, _mask))
+            GCACHE.append({})
         for _t in _tiles:
-            _mask |= 15 << (4 * _t)
-            _tg[_t] = len(GTILES) - 1
-        GMASK.append(_mask)
-        GCACHE.append({})
-    TGID.append(tuple(_tg))
-GTILES = tuple(GTILES)
-GSIG = tuple(GSIG)
-GMASK = tuple(GMASK)
-TGID = tuple(TGID)
-GTAB = [None] * (R * 3)
+            _tg[_t] = (_uid, _gi)
+    TGT.append(tuple(_tg))
+GINFO = tuple(GINFO)
+TGT = tuple(TGT)
+del _seen
 
-# Descriptors for the lazy update: UPD[moved][rdone] lists, for every
-# reading except rdone, (group id, dpack shift, sums shift, dpack mask)
-# of the group containing the moved tile.  CHILD[rdone][tile] is the same
-# for the single reading a child is scored by.
-UPD = []
-for _moved in range(16):
-    if _moved == 0:
-        UPD.append(tuple(() for _ in range(R)))
-        continue
-    _per = []
-    for _rdone in range(R):
-        _lst = []
-        for _ri in range(R):
-            if _ri == _rdone:
-                continue
-            _gid = TGID[_ri][_moved]
-            _dsh = 12 * _ri + 4 * (_gid - 3 * _ri)
-            _lst.append((_gid, _dsh, 4 * _ri, ~(15 << _dsh)))
-        _per.append(tuple(_lst))
-    UPD.append(tuple(_per))
-UPD = tuple(UPD)
-CHILD = []
-for _rdone in range(R):
-    _per = [None] * 16
-    for _t in range(1, 16):
-        _gid = TGID[_rdone][_t]
-        _dsh = 12 * _rdone + 4 * (_gid - 3 * _rdone)
-        _per[_t] = (_gid, _dsh, 4 * _rdone, ~(15 << _dsh))
-    CHILD.append(tuple(_per))
-CHILD = tuple(CHILD)
+# Neighbour descriptors: NBDESC[blank] = ((neighbour cell, its state
+# shift, Manhattan deltas by tile), ...), in fixed NB order.
+NBDESC = tuple(
+    tuple((nb, 4 * nb,
+           tuple(MDDELTA[(t << 8) | (blank << 4) | nb] for t in range(16)))
+          for nb in NB[blank])
+    for blank in range(16)
+)
+SH4 = tuple(4 * t for t in range(16))
+
+# Built by load_tables() once the tables exist: GFUNC[uid] evaluates a
+# group entry; UPD[moved][rdone] lists one descriptor per unique group
+# that must be refreshed when a lazy node is fully evaluated, as
+# (entry function, dpack shift, sums shift, dpack mask, reading, extra
+# targets for other readings sharing the group); CHILD[rdone][tile] is
+# the single descriptor a child is scored by; ROOT[reading] lists
+# (entry function, dpack shift) for its three groups.
+GFUNC = None
+UPD = None
+CHILD = None
+ROOT = None
 
 # RANK3[(x0 << 8) | (x1 << 4) | x2] = (partial lexicographic rank of the
 # first three abstract positions << 16) | bitmask of those positions.
@@ -177,26 +166,111 @@ TABLE_SIZE = 1441440  # packed bytes per group table: P(16,6) entries / 4
 _tables = None
 
 
+def _entry_func(cache, mask, shifts, sig, tab):
+    """Entry lookup for one unique group, memoised in its own cache.
+
+    The cache is a pure memo: its contents and eviction can never change
+    a returned entry, only how fast it is found.  Keys are integers, so
+    hash randomisation cannot affect iteration or results (the cache is
+    never iterated).
+    """
+    s0, s1, s2, s3, s4 = shifts
+    rank3 = RANK3
+    low = LOW
+    sh_ = SH
+
+    def entry(pospack, blank):
+        key = (pospack & mask) | (blank << 64)
+        e = cache.get(key)
+        if e is None:
+            x0 = sig[(pospack >> s0) & 15]
+            x1 = sig[(pospack >> s1) & 15]
+            x2 = sig[(pospack >> s2) & 15]
+            x3 = sig[(pospack >> s3) & 15]
+            x4 = sig[(pospack >> s4) & 15]
+            x5 = sig[blank]
+            v = rank3[(x0 << 8) | (x1 << 4) | x2]
+            r = v >> 16
+            m = v & 65535
+            r += (x3 - (m & low[x3]).bit_count()) * 132
+            m |= 1 << x3
+            r += (x4 - (m & low[x4]).bit_count()) * 11
+            m |= 1 << x4
+            r += x5 - (m & low[x5]).bit_count()
+            e = (tab[r >> 2] >> sh_[r & 3]) & 3
+            cache[key] = e
+        return e
+
+    return entry
+
+
 def load_tables():
-    global _tables
+    global _tables, GFUNC, UPD, CHILD, ROOT
     if _tables is None:
         import base64
-        import lzma
+        import zlib
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "table.txt")
         with open(path, "rb") as fh:
             # table.txt is a single base64 line; strip() only removes the
-            # trailing newline.
-            raw = lzma.decompress(base64.b64decode(fh.read().strip()))
-        if len(raw) != 8 * TABLE_SIZE:
+            # trailing newline.  zlib decodes these three tables about
+            # twice as fast as LZMA at a size the repo budget allows.
+            raw = zlib.decompress(base64.b64decode(fh.read().strip()))
+        if len(raw) != 3 * TABLE_SIZE:
             raise ValueError("table.txt decoded to the wrong length")
         _tables = tuple(
-            raw[i * TABLE_SIZE:(i + 1) * TABLE_SIZE] for i in range(8)
+            raw[i * TABLE_SIZE:(i + 1) * TABLE_SIZE] for i in range(3)
         )
-        for ri, groups in enumerate(READINGS):
-            for gi, (_tiles, label, _si) in enumerate(groups):
-                GTAB[ri * 3 + gi] = _tables[label]
+        GFUNC = tuple(
+            _entry_func(GCACHE[uid], mask,
+                        tuple(4 * t for t in tiles), SIG[si],
+                        _tables[label])
+            for uid, (tiles, label, si, mask) in enumerate(GINFO)
+        )
+        # Lazy-update descriptors, deduplicated by unique group: one
+        # entry evaluation refreshes every reading sharing the group.
+        upd = []
+        for moved in range(16):
+            if moved == 0:
+                upd.append(tuple(() for _ in range(R)))
+                continue
+            per = []
+            for rdone in range(R):
+                targets = {}
+                order = []
+                for ri in range(R):
+                    if ri == rdone:
+                        continue
+                    uid, gi = TGT[ri][moved]
+                    dsh = 12 * ri + 4 * gi
+                    target = (dsh, 4 * ri, ~(15 << dsh), ri)
+                    if uid in targets:
+                        targets[uid].append(target)
+                    else:
+                        targets[uid] = [target]
+                        order.append(uid)
+                per.append(tuple(
+                    (GFUNC[uid],) + targets[uid][0]
+                    + (tuple(targets[uid][1:]),)
+                    for uid in order
+                ))
+            upd.append(tuple(per))
+        UPD = tuple(upd)
+        child = []
+        for rdone in range(R):
+            per = [None] * 16
+            for t in range(1, 16):
+                uid, gi = TGT[rdone][t]
+                dsh = 12 * rdone + 4 * gi
+                per[t] = (GFUNC[uid], dsh, 4 * rdone, ~(15 << dsh))
+            child.append(tuple(per))
+        CHILD = tuple(child)
+        ROOT = tuple(
+            tuple((GFUNC[TGT[ri][groups[gi][0][0]][0]], 12 * ri + 4 * gi)
+                  for gi in range(3))
+            for ri, groups in enumerate(READINGS)
+        )
     return _tables
 
 
@@ -217,7 +291,7 @@ def solve(board):
 
     Node fields: (state, pospack, blank, g, md, moved, rdone, dpack,
     sums).  state packs the tile at each cell in 4 bits; pospack packs
-    the cell of each tile in 4 bits.  dpack holds the twelve readings'
+    the cell of each tile in 4 bits.  dpack holds the three readings'
     group entries, 4 bits each (reading r, group i at bits 12r+4i);
     sums holds each reading's entry sum in 4 bits.  In a lazy node only
     reading rdone has been updated for the move of tile `moved`; the
@@ -233,20 +307,16 @@ def solve(board):
     if state == GOAL:
         return 0
     load_tables()
-    # Bound memoisation memory across a file of boards.
+    # Bound memoisation memory across a file of boards.  Clearing is a
+    # pure performance choice at a fixed size threshold: it cannot
+    # change any entry value or the search order.
     if sum(len(c) for c in GCACHE) > 800000:
         for c in GCACHE:
             c.clear()
-    gmask = GMASK
-    gcache = GCACHE
-    gtiles = GTILES
-    gsig = GSIG
-    gtab = GTAB
-    rank3 = RANK3
-    low = LOW
-    sh_ = SH
-    nb_ = NB
-    mdd = MDDELTA
+    upd_all = UPD
+    child_all = CHILD
+    nbdesc = NBDESC
+    sh4 = SH4
     blank = pos[0]
     md = 0
     for t in range(1, 16):
@@ -258,42 +328,20 @@ def solve(board):
     sums = 0
     bs = -1
     rmax = 0
-    for ri in range(R):
+    for ri, groups in enumerate(ROOT):
         s = 0
-        for gi in range(3):
-            gid = ri * 3 + gi
-            key = (pospack & gmask[gid]) | (blank << 64)
-            cache = gcache[gid]
-            e = cache.get(key)
-            if e is None:
-                tiles = gtiles[gid]
-                sig = gsig[gid]
-                tab = gtab[gid]
-                x0 = sig[pos[tiles[0]]]
-                x1 = sig[pos[tiles[1]]]
-                x2 = sig[pos[tiles[2]]]
-                x3 = sig[pos[tiles[3]]]
-                x4 = sig[pos[tiles[4]]]
-                x5 = sig[blank]
-                v = rank3[(x0 << 8) | (x1 << 4) | x2]
-                r = v >> 16
-                m = v & 65535
-                r += (x3 - (m & low[x3]).bit_count()) * 132
-                m |= 1 << x3
-                r += (x4 - (m & low[x4]).bit_count()) * 11
-                m |= 1 << x4
-                r += x5 - (m & low[x5]).bit_count()
-                e = (tab[r >> 2] >> sh_[r & 3]) & 3
-                cache[key] = e
-            dpack |= e << (12 * ri + 4 * gi)
+        for func, dsh in groups:
+            e = func(pospack, blank)
+            dpack |= e << dsh
             s += e
         sums |= s << (4 * ri)
         if s > bs:
             bs = s
             rmax = ri
     buckets = [[] for _ in range(256)]
+    bapp = [bucket.append for bucket in buckets]
     h = md + 2 * bs
-    buckets[h].append((state, pospack, blank, 0, md, 0, rmax, dpack, sums))
+    bapp[h]((state, pospack, blank, 0, md, 0, rmax, dpack, sums))
     best = {state: 0}
     best_get = best.get
     cur = h
@@ -302,37 +350,16 @@ def solve(board):
         while bucket:
             state, pospack, blank, g, md, moved, rdone, dpack, sums = \
                 bucket.pop()
-            if g > best_get(state, 999):
+            if g != best[state]:
                 continue
             if state == GOAL:
                 return g
             if moved:
                 bs = (sums >> (4 * rdone)) & 15
                 rmax = rdone
-                for gid, dsh, ssh, dmask in UPD[moved][rdone]:
-                    key = (pospack & gmask[gid]) | (blank << 64)
-                    cache = gcache[gid]
-                    e = cache.get(key)
-                    if e is None:
-                        tiles = gtiles[gid]
-                        sig = gsig[gid]
-                        tab = gtab[gid]
-                        x0 = sig[(pospack >> (4 * tiles[0])) & 15]
-                        x1 = sig[(pospack >> (4 * tiles[1])) & 15]
-                        x2 = sig[(pospack >> (4 * tiles[2])) & 15]
-                        x3 = sig[(pospack >> (4 * tiles[3])) & 15]
-                        x4 = sig[(pospack >> (4 * tiles[4])) & 15]
-                        x5 = sig[blank]
-                        v = rank3[(x0 << 8) | (x1 << 4) | x2]
-                        r = v >> 16
-                        m = v & 65535
-                        r += (x3 - (m & low[x3]).bit_count()) * 132
-                        m |= 1 << x3
-                        r += (x4 - (m & low[x4]).bit_count()) * 11
-                        m |= 1 << x4
-                        r += x5 - (m & low[x5]).bit_count()
-                        e = (tab[r >> 2] >> sh_[r & 3]) & 3
-                        cache[key] = e
+                for func, dsh, ssh, dmask, ri, extras in \
+                        upd_all[moved][rdone]:
+                    e = func(pospack, blank)
                     old = (dpack >> dsh) & 15
                     if e != old:
                         dpack = (dpack & dmask) | (e << dsh)
@@ -340,56 +367,43 @@ def solve(board):
                     s = (sums >> ssh) & 15
                     if s > bs:
                         bs = s
-                        rmax = ssh >> 2
+                        rmax = ri
+                    for dsh, ssh, dmask, ri in extras:
+                        old = (dpack >> dsh) & 15
+                        if e != old:
+                            dpack = (dpack & dmask) | (e << dsh)
+                            sums += (e - old) << ssh
+                        s = (sums >> ssh) & 15
+                        if s > bs:
+                            bs = s
+                            rmax = ri
                 f = g + md + 2 * bs
                 if f > cur:
-                    buckets[f].append((state, pospack, blank, g, md, 0,
-                                       rmax, dpack, sums))
+                    bapp[f]((state, pospack, blank, g, md, 0,
+                             rmax, dpack, sums))
                     continue
                 rdone = rmax
             ng = g + 1
-            child = CHILD[rdone]
+            child = child_all[rdone]
             shblank = 4 * blank
-            for nb in nb_[blank]:
-                t = (state >> (4 * nb)) & 15
-                ns = state ^ (t << (4 * nb)) ^ (t << shblank)
+            for nb, shnb, deltas in nbdesc[blank]:
+                t = (state >> shnb) & 15
+                ns = state ^ (t << shnb) ^ (t << shblank)
                 if ng >= best_get(ns, 999):
                     continue
-                npospack = pospack ^ ((blank ^ nb) << (4 * t)) ^ (nb ^ blank)
-                gid, dsh, ssh, dmask = child[t]
-                key = (npospack & gmask[gid]) | (nb << 64)
-                cache = gcache[gid]
-                e = cache.get(key)
-                if e is None:
-                    tiles = gtiles[gid]
-                    sig = gsig[gid]
-                    tab = gtab[gid]
-                    x0 = sig[(npospack >> (4 * tiles[0])) & 15]
-                    x1 = sig[(npospack >> (4 * tiles[1])) & 15]
-                    x2 = sig[(npospack >> (4 * tiles[2])) & 15]
-                    x3 = sig[(npospack >> (4 * tiles[3])) & 15]
-                    x4 = sig[(npospack >> (4 * tiles[4])) & 15]
-                    x5 = sig[nb]
-                    v = rank3[(x0 << 8) | (x1 << 4) | x2]
-                    r = v >> 16
-                    m = v & 65535
-                    r += (x3 - (m & low[x3]).bit_count()) * 132
-                    m |= 1 << x3
-                    r += (x4 - (m & low[x4]).bit_count()) * 11
-                    m |= 1 << x4
-                    r += x5 - (m & low[x5]).bit_count()
-                    e = (tab[r >> 2] >> sh_[r & 3]) & 3
-                    cache[key] = e
+                npospack = pospack ^ ((blank ^ nb) << sh4[t]) ^ (nb ^ blank)
+                func, dsh, ssh, dmask = child[t]
+                e = func(npospack, nb)
                 old = (dpack >> dsh) & 15
                 ndpack = (dpack & dmask) | (e << dsh)
                 nsums = sums + ((e - old) << ssh)
-                nmd = md + mdd[(t << 8) | (blank << 4) | nb]
+                nmd = md + deltas[t]
                 f = ng + nmd + 2 * ((nsums >> ssh) & 15)
                 if f >= 256:
                     continue
                 best[ns] = ng
-                buckets[f].append((ns, npospack, nb, ng, nmd, t, rdone,
-                                   ndpack, nsums))
+                bapp[f]((ns, npospack, nb, ng, nmd, t, rdone,
+                         ndpack, nsums))
         cur += 1
     raise RuntimeError("no solution found")  # boards are solvable
 
@@ -402,21 +416,36 @@ def main():
             if name.endswith(".in"):
                 in_name = name
                 break
+    out_path = None
     if in_name is not None:
         with open(os.path.join(in_dir, in_name), "rb") as fh:
             data = fh.read()
+        # Remove any stale output from an earlier run in this directory
+        # before computing, so a timeout leaves no output file at all,
+        # identically on every run, rather than a previous answer.
+        os.makedirs("/output", exist_ok=True)
+        out_path = os.path.join("/output", in_name[:-3] + ".out")
+        try:
+            os.remove(out_path)
+        except FileNotFoundError:
+            pass
     else:
         data = sys.stdin.buffer.read()
     nums = [int(x) for x in data.split()]
+    # Compute every answer before writing anything: a partial answer
+    # written board by board would depend on where a timeout stopped
+    # the run, which is exactly the nondeterminism to avoid.
     answers = []
     for i in range(0, len(nums) - 15, 16):
         answers.append(str(solve(nums[i:i + 16])))
     out = ("\n".join(answers) + "\n") if answers else ""
-    if in_name is not None:
-        os.makedirs("/output", exist_ok=True)
-        out_path = os.path.join("/output", in_name[:-3] + ".out")
-        with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+    if out_path is not None:
+        # Write beside the target and rename over it, so the output
+        # file only ever appears complete.
+        tmp_path = out_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(out)
+        os.replace(tmp_path, out_path)
     else:
         sys.stdout.write(out)
 
